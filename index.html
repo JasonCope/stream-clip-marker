@@ -5,7 +5,7 @@
 :root{color-scheme:dark;font:16px system-ui,sans-serif;background:#111321;color:#f4f2ff}*{box-sizing:border-box}body{margin:0}main{width:min(880px,calc(100% - 32px));margin:clamp(24px,6vw,76px) auto}h1{font-size:clamp(2rem,7vw,4rem);letter-spacing:-.065em;margin:0}h2{font-size:1.3rem;margin:0}p{color:#c0bed2;line-height:1.55}.panel{padding:clamp(16px,4vw,30px);border:1px solid #383951;border-radius:18px;background:#1b1d30;margin:22px 0}.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.timer{font:700 clamp(2.6rem,9vw,5.3rem) ui-monospace,monospace;margin:12px 0;color:#e1d9ff}button,input{font:inherit;border:1px solid #525370;border-radius:9px;padding:10px 13px;background:#26283f;color:inherit}button{cursor:pointer;font-weight:650}button:disabled{opacity:.48;cursor:default}button:focus-visible,input:focus-visible{outline:3px solid #c9b9ff;outline-offset:3px}.primary{background:#bea7ff;color:#1c1132;border-color:transparent}.mark{width:100%;font-size:1.3rem;min-height:64px;margin-top:16px}label{display:grid;gap:6px;font-weight:600}input{width:100%;min-width:0}.entry{padding:16px 0;border-bottom:1px solid #383951}.entry label{margin-top:10px}.stamp{font-family:ui-monospace,monospace;color:#d7c8ff;font-weight:bold}#feedback{min-height:1.5em;margin-bottom:0}a{color:#d7c8ff}.actions{display:flex;gap:8px;flex-wrap:wrap}
 </style>
 <main><header><h1>Stream Clip Marker</h1><p>Start the timer when you go live. Mark moments now and find them in your VOD later.</p></header>
-<section class="panel" aria-labelledby="session"><div class="bar"><h2 id="session">Stream timer</h2><span id="status"></span></div><div id="clock" class="timer" role="timer">00:00:00</div><div class="actions"><button id="start" class="primary">Start stream</button><button id="stop">End stream</button></div><button class="primary mark" id="mark">Mark That Moment</button><p id="feedback" role="status"></p><div class="actions"><button id="voice" aria-pressed="false" aria-describedby="voiceStatus">Enable voice marking</button></div><p id="voiceStatus" role="status">Say “Smash, mark that moment” after enabling voice marking. Your browser may process speech online.</p></section>
+<section class="panel" aria-labelledby="session"><div class="bar"><h2 id="session">Stream timer</h2><span id="status"></span></div><div id="clock" class="timer" role="timer">00:00:00</div><div class="actions"><button id="start" class="primary">Start stream</button><button id="stop">End stream</button></div><button class="primary mark" id="mark">Mark That Moment</button><p id="feedback" role="status"></p><div class="actions"><button id="voice" aria-pressed="false" aria-describedby="voiceStatus">Enable voice marking</button></div><p id="voiceStatus" role="status">Say “Mark moment” for a timestamp or add “two minutes” to mark the preceding time. Your browser may process speech online.</p></section>
 <section class="panel" aria-labelledby="title"><div class="bar"><h2 id="title">Marked moments</h2><button id="export">Download timestamps</button></div><div id="list"></div></section>
 <p>Markers are saved in this browser. Check timestamps against your VOD if you started the timer early or late.</p></main>
 <script>
@@ -42,7 +42,7 @@ function render() {
   data.marks.forEach((mark,index) => {
     const row = document.createElement('article'); row.className = 'entry';
     const stamp = document.createElement('div'); stamp.className = 'stamp';
-    stamp.textContent = time(mark.seconds) + ' · ' + new Date(mark.start).toLocaleString();
+    stamp.textContent = markerText(mark) + ' · ' + new Date(mark.start).toLocaleString();
     row.append(stamp);
     for (const [field,label] of [['title','Clip title'],['note','Notes'],['url','Stream or VOD URL']]) {
       const wrapper = document.createElement('label'); wrapper.textContent = label;
@@ -69,7 +69,7 @@ get('mark').onclick = () => {
 };
 get('export').onclick = () => {
   const lines = [...data.marks].reverse().map(mark => [
-    new Date(mark.start).toLocaleString(), time(mark.seconds), mark.title || 'Untitled moment', mark.note, mark.url
+    new Date(mark.start).toLocaleString(), markerText(mark), mark.title || 'Untitled moment', mark.note, mark.url
   ].filter(Boolean).join(' | '));
   const url = URL.createObjectURL(new Blob([lines.join('\n')+'\n'],{type:'text/plain;charset=utf-8'}));
   const link = document.createElement('a'); link.href=url; link.download='stream-timestamps.txt';
@@ -83,8 +83,34 @@ let recognition;
 let voiceEnabled = false;
 let restart;
 let lastVoiceMark = -Infinity;
+let pending, expiry;
+const small='zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
+const tens='zero ten twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
+function number(s) {
+  if (/^\d+$/.test(s)) return Number(s);
+  if (s==='a'||s==='an') return 1;
+  if (small.includes(s)) return small.indexOf(s);
+  const [a,b,c]=s.split(' ');
+  const n=tens.indexOf(a), u=b?small.indexOf(b):0;
+  return !c && n>=2 && u>=0 && u<10 ? n*10+u : NaN;
+}
+function duration(s) {
+  const m=/^(?:for )?([a-z0-9 ]+?) (minutes?|seconds?)(?: and ([a-z0-9 ]+?) seconds?)?$/.exec(s);
+  if(!m || (m[3] && !m[2].startsWith('minute'))) return NaN;
+  return number(m[1])*(m[2].startsWith('minute')?60:1)+(m[3]?number(m[3]):0);
+}
+function markerText(mark) {
+  return Number.isFinite(mark.from) ? time(mark.from)+' to '+time(mark.seconds) : time(mark.seconds);
+}
+function setRange(mark, seconds) {
+  pending=undefined;
+  mark.from=Math.max(0,mark.seconds-seconds);
+  save('Marked '+markerText(mark)+(mark.seconds<seconds?' (from stream start).':'.'));
+  render();
+}
 function stopVoice(message = 'Voice marking off.') {
   voiceEnabled = false;
+  pending = undefined;
   clearTimeout(restart);
   voiceButton.textContent = 'Enable voice marking';
   voiceButton.setAttribute('aria-pressed', 'false');
@@ -101,17 +127,28 @@ if (SpeechRecognition) {
   recognition.continuous = true;
   recognition.interimResults = false;
   recognition.onstart = () => {
-    if (voiceEnabled) voiceStatus.textContent = 'Listening for “Smash, mark that moment.”';
+    if (voiceEnabled) voiceStatus.textContent = 'Listening for “Mark moment.”';
   };
   recognition.onresult = event => {
     if (!voiceEnabled || get('mark').disabled) return;
     for (let i = event.resultIndex; i < event.results.length; i++) {
       const result = event.results[i];
       if (!result.isFinal) continue;
-      const words = result[0].transcript.toLowerCase().replace(/[^a-z]+/g, ' ').trim();
-      if (/\bsmash mark that moment\b/.test(words) && Date.now() - lastVoiceMark >= 3000) {
-        lastVoiceMark = Date.now();
+      const words = result[0].transcript.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+      const command=/^mark (?:a |the )?moment(?: (.+))?$/.exec(words);
+      if (command && Date.now()-lastVoiceMark>=2500) {
+        lastVoiceMark=Date.now();
         get('mark').click();
+        const mark=data.marks[0], seconds=duration(command[1]||'');
+        if (seconds>0) setRange(mark,seconds);
+        else {
+          pending=mark;
+          expiry=Date.now()+8000;
+          get('feedback').textContent='Timestamp saved. Say a duration such as “two minutes” to add a range.';
+        }
+      } else if (!command && pending && Date.now()<=expiry && data.marks.includes(pending)) {
+        const seconds=duration(words);
+        if (seconds>0) setRange(pending,seconds);
       }
     }
   };
