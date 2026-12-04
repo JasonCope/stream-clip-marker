@@ -56,6 +56,25 @@ button.mark{min-height:76px;background:
   url("viking-fjord.jpg") 67% 29% / cover no-repeat}
  header{min-height:185px}
 }
+
+.timer{display:flex;align-items:center;flex-wrap:wrap;gap:.12em;font-size:clamp(1.85rem,8.4vw,5.3rem);min-height:1.23em}
+.timer-text{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.rune-digit{display:inline-block;position:relative;width:.55em;height:.98em;flex:none;filter:drop-shadow(0 0 7px #72dfff45)}
+.rune-separator{width:.17em;height:.62em;flex:none;background:linear-gradient(#e5fbff,#70c6e3);clip-path:polygon(50% 6%,91% 19%,50% 32%,9% 19%,50% 6%,50% 68%,91% 81%,50% 94%,9% 81%,50% 68%)}
+.rune-stroke{position:absolute;background:linear-gradient(125deg,#ecfcff,#a9e5fa 55%,#70b8d5);opacity:.085}
+.rune-stroke.on{opacity:1}
+.rune-stroke:nth-child(1),.rune-stroke:nth-child(4),.rune-stroke:nth-child(7){left:11%;width:78%;height:13%;clip-path:polygon(0 60%,18% 0,86% 0,100% 35%,81% 100%,14% 100%)}
+.rune-stroke:nth-child(1){top:0}
+.rune-stroke:nth-child(4){bottom:0}
+.rune-stroke:nth-child(7){top:43.5%}
+.rune-stroke:nth-child(2),.rune-stroke:nth-child(3),.rune-stroke:nth-child(5),.rune-stroke:nth-child(6){width:23%;height:45%;clip-path:polygon(100% 0,100% 81%,20% 100%,0 84%,0 18%)}
+.rune-stroke:nth-child(2),.rune-stroke:nth-child(3){right:0}
+.rune-stroke:nth-child(5),.rune-stroke:nth-child(6){left:0}
+.rune-stroke:nth-child(2),.rune-stroke:nth-child(6){top:5%}
+.rune-stroke:nth-child(3),.rune-stroke:nth-child(5){bottom:5%}
+@media(forced-colors:active){
+ .rune-digit,.rune-separator{forced-color-adjust:none}
+}
 </style>
 <main><header><h1>VikingClips</h1><p>Start the timer when you go live. Mark moments now and find them in your VOD later.</p></header>
 <section class="panel" aria-labelledby="session"><div class="bar"><h2 id="session">Stream timer</h2><span id="status"></span></div><div id="clock" class="timer" role="timer">00:00:00</div><div class="actions"><button id="start" class="primary">Start stream</button><button id="stop">End stream</button></div><button class="primary mark" id="mark">Mark That Moment</button><div class="actions" style="margin-top:12px"><button id="voice" aria-pressed="false" aria-describedby="voiceStatus">Enable voice marking</button></div><p id="voiceStatus" role="status">Say “Mark moment” for a timestamp or add “two minutes” to mark the preceding time. Your browser may process speech online.</p><p id="feedback" role="status"></p></section>
@@ -78,9 +97,36 @@ function time(seconds) {
     .map(part => String(part).padStart(2,'0')).join(':');
 }
 function elapsed() { return data.start === null ? 0 : Math.max(0,Math.floor(((data.end ?? Date.now())-data.start)/1000)); }
+
+const digitStrokes = ['abcdef','bc','abdeg','abcdg','bcfg','acdfg','acdefg','abc','abcdefg','abcdfg'];
+let displayedTime;
+function renderClock() {
+  const value = time(elapsed());
+  if (value === displayedTime) return;
+  displayedTime = value;
+  const clock = get('clock');
+  const readable = document.createElement('span');
+  readable.className = 'timer-text';
+  readable.textContent = value;
+  clock.replaceChildren(readable);
+  for (const character of value) {
+    const glyph = document.createElement('span');
+    glyph.setAttribute('aria-hidden', 'true');
+    glyph.className = character === ':' ? 'rune-separator' : 'rune-digit';
+    if (character !== ':') {
+      for (const stroke of 'abcdefg') {
+        const shard = document.createElement('span');
+        shard.className = digitStrokes[Number(character)].includes(stroke) ? 'rune-stroke on' : 'rune-stroke';
+        glyph.append(shard);
+      }
+    }
+    clock.append(glyph);
+  }
+}
+
 function render() {
   const live = data.start !== null && data.end === null;
-  get('clock').textContent = time(elapsed());
+  renderClock();
   get('status').dataset.live = String(live);
   get('status').textContent = live ? 'LIVE' : data.end === null ? 'Ready' : 'Stream ended';
   get('start').disabled = live;
@@ -230,6 +276,6 @@ if (SpeechRecognition) {
   voiceStatus.textContent = 'Voice marking is unavailable in this browser. You can still use the marker button.';
 }
 
-setInterval(() => { get('clock').textContent = time(elapsed()); },250);
+setInterval(() => { renderClock(); },250);
 render();
 </script></html>
